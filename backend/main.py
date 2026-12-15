@@ -15,9 +15,10 @@ from pydantic import BaseModel
 from watchdog.events import FileSystemEventHandler, FileModifiedEvent, FileCreatedEvent, FileDeletedEvent
 from watchdog.observers import Observer
 
-from config import KANBAN_DIR, OBSIDIAN_VAULT, BOARD_COLUMNS, DEFAULT_DASHBOARD_COLUMN, PINNED_BOARD, STRIP_SUFFIX, WIP_LIMIT, dashboard_column_for
+from config import KANBAN_DIR, OBSIDIAN_VAULT, BOARD_COLUMNS, DEFAULT_DASHBOARD_COLUMN, PINNED_BOARD, STRIP_SUFFIX, WIP_LIMIT, UNPARK_INTERVAL, dashboard_column_for
 from parser import Board, parse_all_boards, parse_board
 from writer import add_task_to_column, remove_task_from_column, pop_task_from_column, insert_raw_task
+from unpark import today_local, unpark_board
 
 
 # --- State ---
@@ -159,6 +160,40 @@ class KanbanFileHandler(FileSystemEventHandler):
         self._handle(event)
 
 
+# --- Parked tasks ---
+
+async def _unpark_once() -> int:
+    """Move due Parked tasks to Working on every board; broadcast if any moved."""
+    global _last_api_write
+    today = today_local()
+    moved = 0
+    for name, board in list(_boards.items()):
+        filepath = _board_files.get(name)
+        if not filepath:
+            continue
+        _last_api_write = time.monotonic()
+        try:
+            n = unpark_board(board, filepath, today)
+        except (OSError, ValueError) as e:
+            print(f"unpark: {name}: {e}", flush=True)
+            continue
+        if n:
+            moved += n
+            updated = parse_board(filepath)
+            if updated:
+                _boards[updated.name] = updated
+            print(f"unpark: moved {n} task(s) to Working on {name}", flush=True)
+    if moved:
+        await _broadcast(_dashboard_payload())
+    return moved
+
+
+async def _unpark_loop():
+    while True:
+        await _unpark_once()
+        await asyncio.sleep(UNPARK_INTERVAL)
+
+
 # --- App lifecycle ---
 
 @asynccontextmanager
@@ -179,7 +214,12 @@ async def lifespan(app: FastAPI):
     _observer.schedule(handler, str(KANBAN_DIR), recursive=False)
     _observer.start()
 
+    unpark_task = asyncio.create_task(_unpark_loop()) if UNPARK_INTERVAL > 0 else None
+
     yield
+
+    if unpark_task:
+        unpark_task.cancel()
 
     # Shutdown
     if _observer:
