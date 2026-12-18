@@ -58,7 +58,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import BoardCard from './BoardCard.vue'
 import { useWebSocket } from '../composables/useWebSocket.js'
-import { getPinnedBoard, getWipLimit } from '../composables/useObsidian.js'
+import { getPinnedBoard, getWipLimit, loadObsidianConfig } from '../composables/useObsidian.js'
 
 const API_BASE = import.meta.env.VITE_API_URL || ''
 const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -137,9 +137,12 @@ watch(wsData, (payload) => {
 
 onMounted(async () => {
   try {
+    // The pinned board comes from the config: wait for it, or the quick-add
+    // box defaults to the first board alphabetically instead.
     const [boardsRes, namesRes] = await Promise.all([
       fetch(`${API_BASE}/api/boards`),
       fetch(`${API_BASE}/api/board-names`),
+      loadObsidianConfig(),
     ])
     const boardsData = await boardsRes.json()
     const namesData = await namesRes.json()

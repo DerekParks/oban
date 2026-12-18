@@ -105,7 +105,9 @@ class KanbanFileHandler(FileSystemEventHandler):
         self._pending: dict[Path, bool] = {}
 
     def _handle(self, event):
-        path = Path(event.src_path)
+        self._queue(Path(event.src_path), isinstance(event, FileDeletedEvent))
+
+    def _queue(self, path: Path, deleted: bool):
         if path.suffix != ".md":
             return
 
@@ -114,7 +116,7 @@ class KanbanFileHandler(FileSystemEventHandler):
         # A leading-edge debounce would re-parse on the FIRST event, while
         # the file is still being written, then drop the settled write.
         with self._lock:
-            self._pending[path] = isinstance(event, FileDeletedEvent)
+            self._pending[path] = deleted
             if self._timer is not None:
                 self._timer.cancel()
             self._timer = threading.Timer(self._debounce_seconds, self._flush)
@@ -158,6 +160,12 @@ class KanbanFileHandler(FileSystemEventHandler):
 
     def on_deleted(self, event):
         self._handle(event)
+
+    def on_moved(self, event):
+        # Syncthing and Obsidian save by renaming a temp file over the board.
+        # The source is gone and the destination holds the new contents.
+        self._queue(Path(event.src_path), True)
+        self._queue(Path(event.dest_path), False)
 
 
 # --- Parked tasks ---

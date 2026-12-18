@@ -6,8 +6,15 @@ const boardColumns = ref({})
 const pinnedBoard = ref('')
 const wipLimit = ref(15)
 
-export async function loadObsidianConfig() {
-  if (vault.value) return
+let configPromise = null
+
+// One fetch shared by every caller; await it before reading the config.
+export function loadObsidianConfig() {
+  if (!configPromise) configPromise = fetchConfig()
+  return configPromise
+}
+
+async function fetchConfig() {
   try {
     const API_BASE = import.meta.env.VITE_API_URL || ''
     const res = await fetch(`${API_BASE}/api/config`)
@@ -19,6 +26,7 @@ export async function loadObsidianConfig() {
     wipLimit.value = data.wip_limit ?? 15
   } catch (e) {
     console.error('Failed to load obsidian config:', e)
+    configPromise = null  // let the next caller retry
   }
 }
 
